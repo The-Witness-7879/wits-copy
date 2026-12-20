@@ -339,7 +339,7 @@ final class PinContinuityTests: XCTestCase {
       XCTAssertEqual(field.string, shown, "mounted editor blanked the alias after dedup")
     }
 
-    AppState.shared.selectOnPanelOpen()
+    AppState.shared.landOnPanelOpen(resuming: true)
     XCTAssertEqual(AppState.shared.navigator.leadHistoryItem?.id, survivor.id)
     XCTAssertNotEqual(AppState.shared.navigator.leadHistoryItem?.id, loose.id)
     XCTAssertFalse(probe?.isVisible ?? false)

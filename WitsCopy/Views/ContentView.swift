@@ -25,7 +25,12 @@ struct ContentView: View {
       }
       .frame(maxWidth: .infinity, alignment: .leading)
       .task {
-        try? await appState.history.load()
+        let wasEmpty = appState.history.items.isEmpty
+        try? await appState.history.loadIfNeeded()
+        // The first presentation can precede the initial store fetch.
+        if wasEmpty, appState.panelPresented, appState.navigator.leadSelection == nil {
+          appState.landOnPanelOpen(resuming: false)
+        }
       }
     }
     .animation(.easeInOut(duration: 0.2), value: appState.searchVisible)
@@ -98,9 +103,6 @@ struct ContentView: View {
             appState.workspaceSection = resolved
           }
           searchFocused = false
-        }
-        .onMouseMove {
-          appState.navigator.isKeyboardNavigating = false
         }
       } slideout: {
         if appState.previewAllowed {

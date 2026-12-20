@@ -98,6 +98,12 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
     return body.isEmpty || body == shortTitle ? "" : body
   }
 
+  /// A custom title is extra information. An automatic title is the body preview,
+  /// so the row must not print that text again underneath.
+  var showsDistinctBody: Bool {
+    item.isTitleCustom && !hasImage && !rowExcerpt.isEmpty
+  }
+
   var isPinned: Bool { item.pin != nil }
   var isUnpinned: Bool { item.pin == nil }
 

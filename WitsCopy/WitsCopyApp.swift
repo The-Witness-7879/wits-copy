@@ -1,6 +1,17 @@
 import SwiftUI
 
 @main
+enum WitsCopyMain {
+  @MainActor
+  static func main() {
+    // Run the short-lived client before constructing any AppKit, clipboard or store state.
+    if CommandLine.arguments.dropFirst().first == "agent" {
+      exit(TextAgent.runCLI(Array(CommandLine.arguments.dropFirst(2))))
+    }
+    WitsCopyApp.main()
+  }
+}
+
 struct WitsCopyApp: App {
   @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
 

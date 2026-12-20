@@ -98,6 +98,6 @@ struct PasteStackView: View {
         }
       }
     }
-    .hoverSelectionId(stack.id)
+    .rowHoverTint()
   }
 }

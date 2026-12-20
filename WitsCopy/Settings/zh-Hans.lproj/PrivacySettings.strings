@@ -2,6 +2,9 @@
 "SensitiveContent" = "敏感内容：";
 "ProtectSensitiveContent" = "保护敏感内容";
 "ProtectSensitiveContentDescription" = "识别到的密码、验证码、令牌、私钥和支付卡号不会存入历史，无法保证识别全部敏感内容。仅影响之后复制的内容。";
+"Automation" = "自动化：";
+"AllowLocalAutomation" = "允许本地自动化访问";
+"LocalAutomationDescription" = "开启后，同一 macOS 用户下的其他程序也能按标签和标题读取、新增、修改、删除文本，查看历史元数据，管理标题、置顶和标签。";
 "Applications" = "忽略应用：";
 "AddApplication" = "添加应用";
 "RemoveApplication" = "删除所选应用";

@@ -2,6 +2,9 @@
 "SensitiveContent" = "Sensitive content:";
 "ProtectSensitiveContent" = "Protect sensitive content";
 "ProtectSensitiveContentDescription" = "Detected passwords, verification codes, tokens, private keys, and payment card numbers are not saved to history. Detection cannot identify every secret. Only affects content copied from now on.";
+"Automation" = "Automation:";
+"AllowLocalAutomation" = "Allow local automation access";
+"LocalAutomationDescription" = "Other apps running as the same macOS user can read, add, edit and delete text by tag and title, view history metadata, and manage titles, pins and tags.";
 "Applications" = "Ignore applications:";
 "AddApplication" = "Add an application";
 "RemoveApplication" = "Remove the selected application";

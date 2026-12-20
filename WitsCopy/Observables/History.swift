@@ -4,7 +4,6 @@ import Defaults
 import Foundation
 import Logging
 import Observation
-import Sauce
 import SwiftData
 
 @Observable
@@ -31,14 +30,14 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
   var tagFilter: String? {
     didSet {
       guard tagFilter != oldValue else { return }
-      applySearch(highlightFirst: true)
+      applySearch(highlightFirst: true, landOnFirst: true)
     }
   }
 
   var typeFilter: HistoryItem.ContentKind? {
     didSet {
       guard typeFilter != oldValue else { return }
-      applySearch(highlightFirst: true)
+      applySearch(highlightFirst: true, landOnFirst: true)
     }
   }
 
@@ -47,16 +46,23 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
       return nil
     }
 
-    let modifierFlags = event.modifierFlags
-      .intersection(.deviceIndependentFlagsMask)
-      .subtracting(.capsLock)
+    let modifierFlags = ItemShortcutKey.actionFlags(for: event)
 
     guard HistoryItemAction(modifierFlags) != .unknown else {
       return nil
     }
 
-    let key = Sauce.shared.key(for: Int(event.keyCode))
+    let key = ItemShortcutKey.key(for: event)
     return items.first { $0.shortcuts.contains(where: { $0.key == key }) }
+  }
+
+  @ObservationIgnored private var appliedQuery = ""
+
+  /// A suspended/debounced search may not have run while the popup was hidden.
+  /// Do not re-filter the ordinary unchanged list just to open it.
+  func settleSearchForOpen() {
+    throttler.cancel()
+    if appliedQuery != searchQuery { applySearch(highlightFirst: false) }
   }
 
   private let search = Search()
@@ -106,6 +112,13 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
     }
   }
 
+  @ObservationIgnored private var hasLoaded = false
+
+  @MainActor
+  func loadIfNeeded() async throws {
+    if !hasLoaded { try await load() }
+  }
+
   @MainActor
   func load() async throws {
     let descriptor = FetchDescriptor<HistoryItem>()
@@ -139,10 +152,7 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
     limitHistorySize(to: Defaults[.size])
 
     updateShortcuts()
-    // Ensure that panel size is proper *after* loading all items.
-    Task {
-      AppState.shared.popup.needsResize = true
-    }
+    hasLoaded = true
   }
 
   @MainActor
@@ -156,7 +166,6 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
 
   @MainActor
   func insertIntoStorage(_ item: HistoryItem) throws {
-    logger.info("Inserting item with id '\(item.title)'")
     Storage.shared.context.insert(item)
     Storage.shared.context.processPendingChanges()
     try Storage.shared.save()
@@ -195,7 +204,6 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
       if !item.fromWitsCopy {
         item.application = existingHistoryItem.application
       }
-      logger.info("Removing duplicate item '\(item.title)'")
       removedItemIndex = all.firstIndex(where: { $0.item == existingHistoryItem })
       if let removedItemIndex {
         replaced = all[removedItemIndex]
@@ -300,9 +308,6 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
 
     Clipboard.shared.clear()
     AppState.shared.popup.close()
-    Task {
-      AppState.shared.popup.needsResize = true
-    }
   }
 
   @MainActor
@@ -330,9 +335,6 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
 
     Clipboard.shared.clear()
     AppState.shared.popup.close()
-    Task {
-      AppState.shared.popup.needsResize = true
-    }
   }
 
   /// Clear All with the storage setting on: tagged rows stay, including pinned ones that have a tag.
@@ -355,9 +357,6 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
     Storage.shared.compactInBackground()
     Clipboard.shared.clear()
     AppState.shared.popup.close()
-    Task {
-      AppState.shared.popup.needsResize = true
-    }
   }
 
   @MainActor
@@ -376,9 +375,6 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
     sessionLog.removeValues { $0 == item.item }
 
     updateUnpinnedShortcuts()
-    Task {
-      AppState.shared.popup.needsResize = true
-    }
   }
 
   @MainActor
@@ -463,7 +459,6 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
     pasteStack = stack
 
     logger.info("Initialising PasteStack with \(stack.items.count) items")
-    logger.info("Copying \(item.item.title) from PasteStack")
 
     if modifierFlags.isEmpty {
       if PanelClosePolicy.decide(.copyCommit, context: AppState.shared.focusContext) == .close {
@@ -505,13 +500,11 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
       return
     }
 
-    guard let pasted = stack.items.first else {
+    guard !stack.items.isEmpty else {
       pasteStack = nil
       logger.info("PasteStack is empty")
       return
     }
-
-    logger.info("PasteStack pasted \(pasted.item.title)")
 
     stack.items.removeFirst()
 
@@ -520,8 +513,6 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
       logger.info("PasteStack is empty")
       return
     }
-
-    logger.info("Copying \(item.item.title) from PasteStack. \(stack.items.count) items remaining in stack.")
 
     Task {
       if stack.modifierFlags.isEmpty {
@@ -560,9 +551,7 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
 
     // Rebuild from the sorter. Removing then inserting at the pre-removal
     // index is off by one when the new index is after the old one.
-    let sortedItems = sorter.sort(all.map(\.item))
-    let decorators = Dictionary(uniqueKeysWithValues: all.map { (ObjectIdentifier($0.item), $0) })
-    all = sortedItems.compactMap { decorators[ObjectIdentifier($0)] }
+    resortDecorators()
 
     updateUnpinnedShortcuts()
     applySearch(highlightFirst: false)
@@ -782,7 +771,7 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
   /// Publish at the front of ordinary rows only after saving; later loads still honor the user's sorter.
   @discardableResult
   @MainActor
-  func createTextItem(title: String, text: String, tag: String?) -> HistoryItemDecorator? {
+  func createTextItem(title: String, text: String, tag: String?, reveal: Bool = true) -> HistoryItemDecorator? {
     guard let item = Self.makeSnippetItem(title: title, text: text, pin: "") else { return nil }
     item.pin = nil
     item.tags = tag.flatMap(HistoryItem.normalizedTag).map { [$0] } ?? []
@@ -804,6 +793,12 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
     let index = all.firstIndex(where: \.isUnpinned) ?? (Defaults[.pinTo] == .top ? all.count : 0)
     all.insert(decorator, at: index)
 
+    // Background creation refreshes the current scope without changing selection or filters.
+    guard reveal else {
+      applySearch(highlightFirst: false)
+      return decorator
+    }
+
     // Reveal the saved row even if creation began under a non-text or search filter.
     AppState.shared.workspaceSection = .all
     searchQuery = ""
@@ -815,9 +810,83 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
     return decorator
   }
 
+  private func resortDecorators() {
+    let sortedItems = sorter.sort(all.map(\.item))
+    let decorators = Dictionary(uniqueKeysWithValues: all.map { (ObjectIdentifier($0.item), $0) })
+    all = sortedItems.compactMap { decorators[ObjectIdentifier($0)] }
+  }
+
+  /// Automated edits must not commit or roll back unrelated, unsaved panel changes.
+  /// Only publish decorator revisions, deletion and selection changes after a successful save.
+  @MainActor
+  func commitAgentChanges(_ edits: [TextAgent.Edit], deleting removed: HistoryItemDecorator? = nil) throws {
+    let affected = edits.map(\.row) + [removed].compactMap { $0 }
+    guard !affected.isEmpty else { return }
+    let state = AppState.shared, storage = Storage.shared
+    let context = storage.context
+    guard !context.hasChanges, !state.deleteConfirmationPresented, !state.directoryFormPresented else {
+      throw TextAgent.Failure.conflict
+    }
+    for row in affected {
+      guard !row.isRemoved, state.textDraft(for: row.id) == nil,
+            RichTextDraftStore.shared.draft(for: RichTextIdentity.modelKey(row.item)) == nil,
+            state.titleEditorItem?.id != row.id, state.tagEditorItem?.id != row.id,
+            state.pinRecordingItemID != row.id, state.previewShortcutItemID != row.id,
+            pasteStack?.items.contains(row) != true else { throw TextAgent.Failure.conflict }
+    }
+    let nav = state.navigator
+    let lead = nav.leadHistoryItem
+    let oldOrder = visibleItems
+    let retagged = edits.filter { $0.row.item.tags != $0.tags }
+    let repinned = edits.filter { $0.row.item.pin != $0.pin }
+    do {
+      if let removed { context.delete(removed.item) }
+      for edit in edits {
+        if let text = edit.text { OriginalTextPayload.sync(edit.row.item, body: text) }
+        if let title = edit.title { edit.row.item.applyTitleEdit(title) }
+      }
+      for edit in retagged { edit.row.item.tags = edit.tags }
+      for edit in repinned { edit.row.item.pin = edit.pin }
+      try storage.save()
+    } catch {
+      context.rollback()
+      reportSaveFailure(error)
+      throw TextAgent.Failure.saveFailed
+    }
+    clearSaveFailure()
+    if let removed {
+      cleanup(removed)
+      all.removeAll { $0 === removed }
+      sessionLog.removeValues { $0 === removed.item }
+    }
+    for edit in edits where edit.title != nil || edit.text != nil {
+      edit.row.title = edit.row.item.title
+      edit.row.attributedTitle = nil
+      edit.row.noteContentChanged()
+    }
+    for edit in retagged { edit.row.noteTagsChanged() }
+    if !repinned.isEmpty {
+      for edit in repinned { edit.row.noteContentChanged() }
+      resortDecorators()
+    }
+    applySearch(highlightFirst: false)
+    updateShortcuts()
+    let visible = Set(visibleItems.map(\.id))
+    let lost = Set(affected.map(\.id)).subtracting(visible)
+    let survivors = nav.selection.items.filter { !lost.contains($0.id) }
+    if let lead, lost.contains(lead.id) {
+      let next = oldOrder.nearest(to: lead) { visible.contains($0.id) }
+      nav.select(item: survivors.first ?? next ?? firstVisibleItem)
+      if !survivors.isEmpty { nav.selection = Selection(items: survivors) }
+    } else if survivors.count != nav.selection.count {
+      nav.selection = Selection(items: survivors)
+    }
+    if let scroll = nav.scrollTarget, lost.contains(scroll) { nav.scrollTarget = nil }
+  }
+
   @MainActor
   private func reportSaveFailure(_ error: Error) {
-    logger.error("Save failed: \(String(describing: error))")
+    logger.error("Save failed")
     AppState.shared.storageError = NSLocalizedString("save_failed", comment: "")
   }
 
@@ -826,18 +895,22 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
     AppState.shared.storageError = nil
   }
 
-  private func applySearch(highlightFirst: Bool) {
+  private func applySearch(highlightFirst: Bool, landOnFirst: Bool = false) {
+    appliedQuery = searchQuery
     let pool = scopedPool()
     updateItems(search.search(string: searchQuery, within: pool, tag: tagFilter))
     if highlightFirst {
-      if searchQuery.isEmpty && tagFilter == nil {
+      if landOnFirst {
+        // A new category is a new list. Do not keep or scroll to the previous row.
+        AppState.shared.navigator.scrollTarget = nil
+        AppState.shared.selectFirstInScope()
+      } else if searchQuery.isEmpty && tagFilter == nil {
         // Keep the item the user is on when it is still visible; only fall back to row 1.
-        AppState.shared.selectOnPanelOpen()
+        AppState.shared.restoreSearchSelection()
       } else {
         AppState.shared.navigator.highlightFirst()
       }
     }
-    AppState.shared.popup.needsResize = true
   }
 
   @MainActor

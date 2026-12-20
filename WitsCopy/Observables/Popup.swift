@@ -37,17 +37,14 @@ class Popup {
     22
   }
 
-  var needsResize = false
-  var height: CGFloat = 0
   var headerHeight: CGFloat = 0
   var extraTopHeight: CGFloat = 0
   var extraBottomHeight: CGFloat = 0
-  var footerHeight: CGFloat = 0
 
   static let visualMinimumHeight: CGFloat = 500
 
   var minimumHeight: CGFloat {
-    let rows = suitableHeight(for: 3 * Popup.itemHeight)
+    let rows = 3 * Popup.itemHeight + headerHeight + extraTopHeight + extraBottomHeight
     let screen = NSScreen.forPopup?.visibleFrame.height ?? 900
     let floor = min(Self.visualMinimumHeight, max(280, screen - 48))
     return max(rows, floor)
@@ -86,10 +83,6 @@ class Popup {
     NSEvent.removeMonitor(eventsMonitor)
   }
 
-  func open(height: CGFloat, at popupPosition: PopupPosition = Defaults[.popupPosition]) {
-    AppState.shared.appDelegate?.panel.open(height: height, at: popupPosition)
-  }
-
   func reset() {
     KeyboardShortcuts.enable(.popup)
   }
@@ -108,23 +101,6 @@ class Popup {
     AppState.shared.appDelegate?.panel.isPresented != true
   }
 
-  func preferredHeight(for newHeight: CGFloat) -> CGFloat {
-    _ = newHeight
-    let screen = NSScreen.forPopup?.visibleFrame.height ?? 900
-    let saved = max(Defaults[.windowSize].height, Self.visualMinimumHeight)
-    return min(saved, max(280, screen - 32))
-  }
-
-  private func suitableHeight(for historyListHeight: CGFloat) -> CGFloat {
-    return historyListHeight + headerHeight + extraTopHeight + extraBottomHeight + footerHeight
-  }
-
-  func resize(height: CGFloat) {
-    self.height = suitableHeight(for: height)
-    AppState.shared.appDelegate?.panel.verticallyResize(to: preferredHeight(for: self.height))
-    needsResize = false
-  }
-
   /// Registered with `KeyboardShortcuts.onKeyDown`. A repeat while held does not toggle.
   func deliverRegisteredHotKeyDown() {
     if hotkeyHeld { return }
@@ -132,7 +108,7 @@ class Popup {
     registeredHotKeyToggles += 1
     let decision = PopupHotkeyRoute.firstDown(panelClosed: isClosed())
     if decision.open {
-      open(height: height)
+      AppState.shared.appDelegate?.panel.open()
     } else if decision.close {
       close()
     }

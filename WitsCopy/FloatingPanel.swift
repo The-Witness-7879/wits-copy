@@ -212,12 +212,12 @@ protocol LocalRecordingKeyWindow: AnyObject {
 
 protocol BrowsingEscapeTapClient: AnyObject {
   func consumeBrowsingEscapeFromTap(keyCode: Int64) -> Bool
+  func consumeItemShortcutFromTap(_ event: CGEvent) -> Bool
 }
 
-/// Session tap that can swallow only Esc, and only while its owner is a visible
-/// non-key browsing panel. Other key codes are returned immediately and are not
-/// stored. Creating the port still requires an already-trusted process; this
-/// type never prompts.
+/// Session tap for Esc and for item shortcuts while this panel owns the keyboard.
+/// Other key codes are returned immediately and are not stored. Creating the port
+/// still requires an already-trusted process; this type never prompts.
 final class BrowsingEscapeTap {
   weak var owner: BrowsingEscapeTapClient?
   private var port: CFMachPort?
@@ -267,19 +267,24 @@ final class BrowsingEscapeTap {
       return Unmanaged.passUnretained(event)
     }
     let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
-    guard keyCode == PanelEscapeTap.escapeKeyCode else {
-      return Unmanaged.passUnretained(event)
-    }
     let tap = Unmanaged<BrowsingEscapeTap>.fromOpaque(userInfo).takeUnretainedValue()
-    guard let owner = tap.owner, owner.consumeBrowsingEscapeFromTap(keyCode: keyCode) else {
+    guard let owner = tap.owner else {
       return Unmanaged.passUnretained(event)
     }
-    return nil
+    if keyCode == PanelEscapeTap.escapeKeyCode, owner.consumeBrowsingEscapeFromTap(keyCode: keyCode) {
+      return nil
+    }
+    if keyCode != PanelEscapeTap.escapeKeyCode, owner.consumeItemShortcutFromTap(event) {
+      return nil
+    }
+    return Unmanaged.passUnretained(event)
   }
 }
 
 class FloatingPanel<Content: View>: NSPanel, NSWindowDelegate, LocalRecordingKeyWindow, BrowsingEscapeTapClient {
   var isPresented: Bool = false
+  var reopenNow: () -> ContinuousClock.Instant = { .now }
+  private var hiddenAt: ContinuousClock.Instant?
   /// Bumped on every `open()`. A close deferred past a mouse-down only runs
   /// while this still matches, so it cannot hide a panel opened since.
   private var presentationGeneration = 0
@@ -403,15 +408,15 @@ class FloatingPanel<Content: View>: NSPanel, NSWindowDelegate, LocalRecordingKey
     releaseTimer?.invalidate()
   }
 
-  func toggle(height: CGFloat, at popupPosition: PopupPosition = Defaults[.popupPosition]) {
+  func toggle(at popupPosition: PopupPosition = Defaults[.popupPosition]) {
     if isPresented {
       close()
     } else {
-      open(height: height, at: popupPosition)
+      open(at: popupPosition)
     }
   }
 
-  func open(height: CGFloat, at popupPosition: PopupPosition = Defaults[.popupPosition]) {
+  func open(at popupPosition: PopupPosition = Defaults[.popupPosition]) {
     presentationGeneration &+= 1
     closeAwaitsRelease = false
     didStartPresentation = false
@@ -422,16 +427,25 @@ class FloatingPanel<Content: View>: NSPanel, NSWindowDelegate, LocalRecordingKey
     acceptsKeyForEditing = true
     AppState.shared.workspaceSection = WorkspaceSection.resolvedForOpen(AppState.shared.workspaceSection)
     level = PanelWindowLevel.popup(pinned: AppState.shared.windowPinned)
-    _ = height
     let preview = AppState.shared.preview
     let context = PopupPlacementContext.live(statusBarButton: statusBarButton)
     let placed = popupPosition.layout(saved: preview.savedSplit(), in: context)
     preview.applyLayout(split: placed.split)
     setFrame(placed.frame, display: true)
+    if !isPresented {
+      AppState.shared.landOnPanelOpen(resuming: PanelOpenSelection.resumes(hiddenAt: hiddenAt, now: reopenNow()))
+    }
     presentOpenedPanel()
     isPresented = true
     AppState.shared.panelPresented = true
-    installBrowsingInputMonitors()
+    // The session tap talks to WindowServer. Doing that before this call returns
+    // holds the hotkey, so the panel appears a beat late. Esc and row shortcuts
+    // still work on the key window; the tap is only the non-key fallback.
+    let generation = presentationGeneration
+    DispatchQueue.main.async { [weak self] in
+      guard let self, self.isPresented, self.presentationGeneration == generation else { return }
+      self.installBrowsingInputMonitors()
+    }
 
     if popupPosition == .statusItem {
       DispatchQueue.main.async {
@@ -492,6 +506,12 @@ class FloatingPanel<Content: View>: NSPanel, NSWindowDelegate, LocalRecordingKey
       NSApp.activate(ignoringOtherApps: true)
       if Self.shouldMakeKeyOnShow() {
         makeKey()
+        if !isKeyWindow {
+          DispatchQueue.main.async { [weak self] in
+            guard let self, self.isPresented, self.acceptsKeyForEditing, !self.isKeyWindow else { return }
+            self.makeKey()
+          }
+        }
       }
     }
   }
@@ -532,10 +552,6 @@ class FloatingPanel<Content: View>: NSPanel, NSWindowDelegate, LocalRecordingKey
       RunLoop.current.run(until: Date().addingTimeInterval(0.02))
     }
     return NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
-  }
-
-  func verticallyResize(to newHeight: CGFloat) {
-    _ = newHeight
   }
 
   func saveWindowPosition() {
@@ -843,6 +859,7 @@ class FloatingPanel<Content: View>: NSPanel, NSWindowDelegate, LocalRecordingKey
   /// is the empty frame.
   private func finishClose() {
     guard isPresented || isVisible || AppState.shared.panelPresented else { return }
+    if isPresented { hiddenAt = reopenNow() }
     removeBrowsingInputMonitors()
     acceptsKeyForEditing = false
     orderOut(nil)
@@ -999,6 +1016,28 @@ class FloatingPanel<Content: View>: NSPanel, NSWindowDelegate, LocalRecordingKey
     return true
   }
 
+  /// Item shortcuts must work even when this nonactivating panel did not become
+  /// key. Copy after the tap returns so closing the panel does not tear the tap
+  /// down inside its own callback. Do not steal keys from another app while pinned.
+  func consumeItemShortcutFromTap(_ event: CGEvent) -> Bool {
+    guard Thread.isMainThread else { return false }
+    return MainActor.assumeIsolated {
+      guard PanelItemShortcutGate.ownsKeyboard(
+        presented: isPresented,
+        visible: isVisible,
+        isKey: isKeyWindow,
+        windowPinned: AppState.shared.windowPinned
+      ) else { return false }
+      guard let nsEvent = NSEvent(cgEvent: event), let match = PanelPinRoute.match(nsEvent) else {
+        return false
+      }
+      DispatchQueue.main.async {
+        PanelPinRoute.perform(match)
+      }
+      return true
+    }
+  }
+
   private func removeBrowsingInputMonitors() {
     if let outsideMonitor {
       NSEvent.removeMonitor(outsideMonitor)
@@ -1025,6 +1064,10 @@ class FloatingPanel<Content: View>: NSPanel, NSWindowDelegate, LocalRecordingKey
     }
     lastBrowsingInput = token
     if event.type == .keyDown {
+      if event.keyCode != 53, PanelPinRoute.consume(event) {
+        lastBrowsingConsumed = true
+        return nil
+      }
       let delivery = applyBrowsingKey(event)
       lastBrowsingConsumed = PanelBrowsingKeys.consumes(delivery)
       return lastBrowsingConsumed ? nil : event

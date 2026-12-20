@@ -65,7 +65,7 @@ final class PasteIntentTests: XCTestCase {
     AppState.shared.windowPinned = true
     Clipboard.shared.explicitPasteLedger.notePasted(itemID: UUID(), now: 1)
 
-    panel.open(height: 200)
+    panel.open()
 
     XCTAssertEqual(panel.pasteFocus?.snapshot.processIdentifier, 4242)
     XCTAssertEqual(panel.pasteFocusAvailability, .recorded(record.snapshot))

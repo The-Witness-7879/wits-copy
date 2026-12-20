@@ -17,9 +17,12 @@ cd "$ROOT"
 DERIVED="$ROOT/lab/.derived-release"
 PREFIX='https://github.com/The-Witness-7879/wits-copy/releases/latest/download/'
 ACCOUNT="${SPARKLE_ACCOUNT:-ed25519}"
-for tool in xcodebuild xcrun python3 codesign hdiutil ditto shasum; do
+for tool in git xcodebuild xcrun python3 codesign hdiutil ditto shasum; do
   command -v "$tool" >/dev/null || { printf 'Missing tool: %s\n' "$tool" >&2; exit 1; }
 done
+# Only package a reviewed tree; ignored local build state stays out of Git.
+CHANGES="$(git status --porcelain --untracked-files=normal)"
+[ -z "$CHANGES" ] || { printf 'Dirty release tree\n' >&2; exit 1; }
 xcrun --find swift >/dev/null
 mkdir -p "$DERIVED" "$ROOT/lab/releases"
 touch "$DERIVED/.metadata_never_index" "$ROOT/lab/releases/.metadata_never_index"
@@ -43,9 +46,9 @@ set +e
 nice -n 10 xcodebuild clean build \
   -project WitsCopy.xcodeproj -scheme WitsCopy -configuration Release \
   -destination 'generic/platform=macOS' -derivedDataPath "$DERIVED" \
-  -jobs 2 -parallel-testing-enabled NO CLANG_ENABLE_CODE_COVERAGE=NO \
+  -jobs 2 -parallel-testing-enabled NO ENABLE_CODE_COVERAGE=NO CLANG_COVERAGE_MAPPING=NO CLANG_ENABLE_CODE_COVERAGE=NO \
   SWIFT_COMPILATION_MODE=wholemodule SWIFT_USE_PARALLEL_WHOLE_MODULE_OPTIMIZATION=NO \
-  -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile \
+  -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates \
   CODE_SIGNING_ALLOWED=NO ENABLE_HARDENED_RUNTIME=NO \
   2>&1 | tee "$WORK/products/build.log"
 BUILD_STATUS=${PIPESTATUS[0]}
@@ -61,6 +64,9 @@ done
 PUBLIC_KEY="$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' WitsCopy/Info.plist)"
 APP="$WORK/stage/WitsCopy.app"
 ditto "$DERIVED/Build/Products/Release/WitsCopy.app" "$APP"
+# A regular build (not archive) leaves absolute object paths in the debug map.
+# Keep the separate dSYM locally, never inside the DMG.
+xcrun strip -S "$APP/Contents/MacOS/WitsCopy"
 export APP PUBLIC_KEY
 python3 - <<'PY'
 import base64, os, pathlib, plistlib
@@ -73,6 +79,20 @@ assert len(base64.b64decode(info['SUPublicEDKey'], validate=True)) == 32
 assert info['SUEnableAutomaticChecks'] and info['SUScheduledCheckInterval'] == 86400
 assert info['SUVerifyUpdateBeforeExtraction'] and info['SURequireSignedFeed']
 assert not info['SUAutomaticallyUpdate'] and not info['SUEnableSystemProfiling']
+# Check bundled bytes, not just tracked source. Coverage counters also encode
+# source paths, even after the debug map is stripped.
+paths = ['/Users/', '/private/var/folders/', str(pathlib.Path.cwd()), str(pathlib.Path.home()) + '/']
+if os.environ.get('DEVELOPER_DIR'):
+    paths.append(os.environ['DEVELOPER_DIR'])
+markers = [p.encode(enc) for p in paths for enc in ('utf-8', 'utf-16-le', 'utf-16-be')]
+for resource in app.rglob('*'):
+    if resource.is_symlink():
+        if os.path.isabs(os.readlink(resource)):
+            raise SystemExit('Unexpected absolute symlink inside the app')
+    elif resource.is_file():
+        data = resource.read_bytes()
+        if any(marker in data for marker in markers) or b'___profc_' in data:
+            raise SystemExit('Local build path or profiling data in ' + str(resource.relative_to(app)))
 PY
 python3 scripts/adhoc-sign.py "$APP"
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
@@ -113,16 +133,19 @@ assert enclosure.attrib['url'] == os.environ['PREFIX'] + pathlib.Path(os.environ
 assert int(enclosure.attrib['length']) == pathlib.Path(os.environ['DMG']).stat().st_size
 signature = enclosure.attrib['{' + ns['sparkle'] + '}edSignature']
 assert len(base64.b64decode(signature, validate=True)) == 64
-feed_signature = re.search(rb'<!-- sparkle-signatures:\nedSignature: ([A-Za-z0-9+/=]+)\nlength:', feed_path.read_bytes())
+feed = feed_path.read_bytes()
+feed_signature = re.search(rb'<!-- sparkle-signatures:\nedSignature: ([A-Za-z0-9+/=]+)\nlength: (\d+)\n-->\s*\Z', feed)
 assert feed_signature is not None and len(base64.b64decode(feed_signature.group(1), validate=True)) == 64
-print(signature)
+assert int(feed_signature.group(2)) == feed_signature.start(), 'Feed signature does not cover the entire XML'
+print(signature, feed_signature.group(1).decode(), feed_signature.start())
 PY
 )"
+read -r DMG_SIG FEED_SIG FEED_LEN <<< "$SIGNATURE"
 # No sign_update --verify here: even verification can trigger Keychain ACL prompts.
 # The independent public-key check below proves the DMG signature instead.
 # Independently verify the DMG against the *embedded* public key (not the Keychain).
 # No private material is read by this verifier.
-nice -n 10 xcrun swift -module-cache-path "$DERIVED/ModuleCache.noindex" - "$DMG" "$PUBLIC_KEY" "$SIGNATURE" <<'SWIFT'
+nice -n 10 xcrun swift -module-cache-path "$DERIVED/ModuleCache.noindex" - "$DMG" "$PUBLIC_KEY" "$DMG_SIG" "$APPCAST" "$FEED_SIG" "$FEED_LEN" <<'SWIFT'
 import CryptoKit
 import Foundation
 let args = CommandLine.arguments
@@ -131,7 +154,12 @@ let data = try Data(contentsOf: URL(fileURLWithPath: args[1]), options: .mappedI
 guard key.isValidSignature(Data(base64Encoded: args[3])!, for: data) else {
   fatalError("DMG does not match embedded SUPublicEDKey")
 }
-print("DMG Ed25519 signature verified independently against embedded public key")
+let feed = try Data(contentsOf: URL(fileURLWithPath: args[4]))
+guard let length = Int(args[6]), length <= feed.count,
+      key.isValidSignature(Data(base64Encoded: args[5])!, for: feed.prefix(length)) else {
+  fatalError("Appcast does not match embedded SUPublicEDKey")
+}
+print("DMG and appcast Ed25519 signatures verified independently against embedded public key")
 SWIFT
 (
   cd "$WORK/products/updates"

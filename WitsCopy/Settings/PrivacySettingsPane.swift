@@ -5,9 +5,14 @@ import UniformTypeIdentifiers
 
 struct PrivacySettingsPane: View {
   @Default(.ignoredApps) private var ignoredApps
+  @AppStorage(Defaults.Keys.allowLocalAutomation.name, store: LabDefaults.suite) private var allowed = false
   @State private var selection: String?
   @State private var isAddingApplication = false
   @State private var importFailed = false
+
+  var automationAccess: Binding<Bool> {
+    Binding(get: { allowed && TextAgent.hasConsent }, set: { TextAgent.setEnabled($0) })
+  }
 
   var body: some View {
     SettingsLayout.form {
@@ -17,6 +22,17 @@ struct PrivacySettingsPane: View {
         }
         .help(Text("ProtectSensitiveContentDescription", tableName: "PrivacySettings"))
         SettingsLayout.description("ProtectSensitiveContentDescription", table: "PrivacySettings", underCheckbox: true)
+      }
+
+      SettingsLayout.sectionBreak()
+
+      SettingsLayout.row("Automation", table: "PrivacySettings") {
+        Toggle(isOn: automationAccess) {
+          Text("AllowLocalAutomation", tableName: "PrivacySettings")
+        }
+        .accessibilityIdentifier("settings-allow-local-automation")
+        .help(Text("LocalAutomationDescription", tableName: "PrivacySettings"))
+        SettingsLayout.description("LocalAutomationDescription", table: "PrivacySettings", underCheckbox: true)
       }
 
       SettingsLayout.sectionBreak()

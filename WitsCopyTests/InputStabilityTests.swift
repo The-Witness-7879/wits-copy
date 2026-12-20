@@ -401,6 +401,24 @@ final class InputStabilityTests: XCTestCase {
     XCTAssertTrue(PanelEscapeTap.shouldSwallow(keyCode: 53, panelIsKey: false, delivery: .consumeCancel))
   }
 
+  func testOpenSelectsTheFirstRowAndUnpinnedPanelStillOwnsShortcuts() {
+    XCTAssertEqual(PanelOpenSelection.lead(pinsAtTop: true, pinned: ["pin"], unpinned: ["row"]), "pin")
+    XCTAssertEqual(PanelOpenSelection.lead(pinsAtTop: false, pinned: ["pin"], unpinned: ["row"]), "row")
+    XCTAssertEqual(PanelOpenSelection.lead(pinsAtTop: true, pinned: [String](), unpinned: ["row"]), "row")
+    XCTAssertNil(PanelOpenSelection.lead(pinsAtTop: false, pinned: [String](), unpinned: [String]()))
+
+    XCTAssertFalse(PanelItemShortcutGate.ownsKeyboard(presented: false, visible: true, isKey: false, windowPinned: false))
+    XCTAssertTrue(PanelItemShortcutGate.ownsKeyboard(presented: true, visible: true, isKey: true, windowPinned: true))
+    XCTAssertTrue(
+      PanelItemShortcutGate.ownsKeyboard(presented: true, visible: true, isKey: false, windowPinned: false),
+      "a visible unpinned panel that missed key status must still copy from its row shortcuts"
+    )
+    XCTAssertFalse(
+      PanelItemShortcutGate.ownsKeyboard(presented: true, visible: true, isKey: false, windowPinned: true),
+      "pinned and not key means the user is in another app"
+    )
+  }
+
   @MainActor
   func testHiddenBrowsingPanelDoesNotClaimEscapeIntercept() throws {
     let front = NSWorkspace.shared.frontmostApplication?.processIdentifier

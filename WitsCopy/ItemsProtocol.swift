@@ -12,8 +12,6 @@ extension ItemsContainer {
     var containerVisible: Bool { true }
 }
 
-private extension ItemsContainer where Item: HasVisibility {}
-
 extension ItemsContainer where Item: HasVisibility {
 
   var visibleItems: [Item] {

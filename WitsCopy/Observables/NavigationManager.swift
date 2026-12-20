@@ -52,16 +52,6 @@ class NavigationManager { // swiftlint:disable:this type_body_length
     return isManualMultiSelect || selection.count > 1
   }
 
-  var hoverSelectionWhileKeyboardNavigating: UUID?
-  var isKeyboardNavigating: Bool = true {
-    didSet {
-      if !isKeyboardNavigating && !isMultiSelectInProgress,
-         let hoverSelection = hoverSelectionWhileKeyboardNavigating {
-        hoverSelectionWhileKeyboardNavigating = nil
-        select(id: hoverSelection)
-      }
-    }
-  }
 
   var isFirstItemHighlighted: Bool { history.firstVisibleItem == leadHistoryItem }
 
@@ -165,26 +155,12 @@ class NavigationManager { // swiftlint:disable:this type_body_length
     item: HistoryItemDecorator? = nil,
     footerItem: FooterItem? = nil
   ) {
-    isKeyboardNavigating = true
     isManualMultiSelect = false
     select(item: item, footerItem: footerItem)
   }
 
-  private func extendHistorySelectionFromKeyboardNavigation(
-    from fromItem: HistoryItemDecorator,
-    to toItem: HistoryItemDecorator,
-    isRange: Bool
-  ) {
-    isKeyboardNavigating = true
-    extendSelection(from: fromItem, to: toItem, isRange: isRange)
-  }
-
   func highlightFirst() {
-    if let item = history.firstVisibleItem {
-      selectFromKeyboardNavigation(item: item)
-    } else {
-      selectFromKeyboardNavigation(item: nil)
-    }
+    selectFromKeyboardNavigation(item: history.firstVisibleItem)
   }
 
   func highlightPrevious() {
@@ -256,7 +232,7 @@ class NavigationManager { // swiftlint:disable:this type_body_length
     if let leadSelection,
        let leadItem = history.firstVisibleItem(where: {$0.id == leadSelection}) {
       guard let nextItem = history.visibleItem(after: leadItem) else { return }
-      extendHistorySelectionFromKeyboardNavigation(from: leadItem, to: nextItem, isRange: false)
+      extendSelection(from: leadItem, to: nextItem, isRange: false)
     } else {
       highlightNext()
     }
@@ -266,7 +242,7 @@ class NavigationManager { // swiftlint:disable:this type_body_length
     if let leadSelection,
        let leadItem = history.firstVisibleItem(where: {$0.id == leadSelection}) {
       guard let nextItem = history.visibleItem(before: leadItem) else { return }
-      extendHistorySelectionFromKeyboardNavigation(from: leadItem, to: nextItem, isRange: false)
+      extendSelection(from: leadItem, to: nextItem, isRange: false)
     } else {
       highlightPrevious()
     }
@@ -276,7 +252,7 @@ class NavigationManager { // swiftlint:disable:this type_body_length
     if let leadSelection,
        let leadItem = history.firstVisibleItem(where: {$0.id == leadSelection}) {
       guard let nextItem = history.firstVisibleItem else { return }
-      extendHistorySelectionFromKeyboardNavigation(from: leadItem, to: nextItem, isRange: true)
+      extendSelection(from: leadItem, to: nextItem, isRange: true)
     } else {
       highlightFirst()
     }
@@ -286,7 +262,7 @@ class NavigationManager { // swiftlint:disable:this type_body_length
     if let leadSelection,
        let leadItem = history.firstVisibleItem(where: {$0.id == leadSelection}) {
       guard let nextItem = history.lastVisibleItem else { return }
-      extendHistorySelectionFromKeyboardNavigation(from: leadItem, to: nextItem, isRange: true)
+      extendSelection(from: leadItem, to: nextItem, isRange: true)
     } else {
       highlightFirst()
     }

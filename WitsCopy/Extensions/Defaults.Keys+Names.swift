@@ -54,6 +54,7 @@ extension Defaults.Keys {
 
   static let captureClipboard = Key<Bool>("captureClipboard", default: false, suite: preferencesSuite)
   static let protectSensitiveContent = Key<Bool>("protectSensitiveContent", default: true, suite: preferencesSuite)
+  static let allowLocalAutomation = Key<Bool>("allowLocalAutomation", default: false, suite: preferencesSuite)
   static let ignoredApps = Key<[String]>("ignoredApps", default: [], suite: preferencesSuite)
   static let ignoreAllAppsExceptListed = Key<Bool>("ignoreAllAppsExceptListed", default: false, suite: preferencesSuite)
   static let compactRows = Key<Bool>("compactRows", default: false, suite: preferencesSuite)

@@ -118,6 +118,26 @@ class HistoryItemDecoratorTests: XCTestCase {
     XCTAssertEqual(rich.title, "Saved rich title")
   }
 
+  func testAutomaticTitleDoesNotRepeatTheBodyUnderneath() {
+    let item = HistoryItem(contents: [
+      HistoryItemContent(
+        type: NSPasteboard.PasteboardType.string.rawValue,
+        value: Data("Scarlet".utf8)
+      )
+    ])
+    item.title = "Scarlet·"
+    item.titleIsCustom = false
+    let automatic = HistoryItemDecorator(item)
+    XCTAssertEqual(automatic.rowExcerpt, "Scarlet")
+    XCTAssertFalse(automatic.showsDistinctBody)
+
+    item.setCustomTitle("Alias")
+    XCTAssertTrue(automatic.showsDistinctBody)
+    item.restoreAutomaticTitle()
+    XCTAssertFalse(item.isTitleCustom)
+    XCTAssertFalse(automatic.showsDistinctBody)
+  }
+
   func testRTF() {
     let rtf = NSAttributedString(string: "foo").rtf(
       from: NSRange(0...2),

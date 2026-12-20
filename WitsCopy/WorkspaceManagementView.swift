@@ -860,7 +860,7 @@ struct WorkspaceRailRow: View {
       .contentShape(Rectangle())
   }
 
-  /// 两种图标共用一个 16pt 槽，中心对齐；圆点 10pt 与 12pt 的 SF Symbol 视觉重量相当。
+  /// 两种图标共用一个 16pt 槽，中心对齐；标签符号与「全部」、加号同为 12pt。
   @ViewBuilder private var iconSlot: some View {
     ZStack {
       if let systemName {
@@ -868,7 +868,7 @@ struct WorkspaceRailRow: View {
           .font(.system(size: 12, weight: .medium))
           .foregroundStyle(selected ? Color.accentColor : Color.secondary)
       } else if let tag {
-        WorkspaceTagGlyph(tag: tag, size: 15)
+        WorkspaceTagGlyph(tag: tag, size: 12)
       }
     }
     .frame(width: 16, height: 16)

@@ -183,7 +183,7 @@ struct ListItemView<Title: View, ID: Hashable>: View {
       ? (isSelected ? Color.accentColor.opacity(0.8) : .white.opacity(0.001))
       : Color.clear)
     .clipShape(RoundedRectangle(cornerRadius: drawsSelectionBackground ? Popup.cornerRadius : 0))
-    .hoverSelectionId(selectionId)
+    .rowHoverTint()
     .accessibilityAddTraits(isSelected ? .isSelected : [])
     .modifier(PathTooltipModifier(text: pathTooltip))
   }
@@ -225,7 +225,7 @@ struct ListItemView<Title: View, ID: Hashable>: View {
         tint: RowPinSlot.tint(pinned: isPinned, selected: isSelected),
         enabled: pinShown,
         action: {
-          guard let target = appState.history.all.first(where: { $0.id == shortcutItemID }) else { return }
+          guard let target = appState.history.all.first(where: { $0.id == selectionId }) else { return }
           appState.performRowAction(.pin, on: target)
         }
       )
@@ -250,7 +250,7 @@ struct ListItemView<Title: View, ID: Hashable>: View {
       ? (isSelected ? Color.accentColor.opacity(0.8) : .white.opacity(0.001))
       : Color.clear)
     .clipShape(RoundedRectangle(cornerRadius: drawsSelectionBackground ? Popup.cornerRadius : 0))
-    .modifier(RowHoverGate(enabled: drawsHover, id: selectionId))
+    .modifier(RowHoverGate(enabled: drawsHover))
     .accessibilityAddTraits(isSelected ? .isSelected : [])
     .modifier(PathTooltipModifier(text: pathTooltip))
   }
@@ -391,19 +391,19 @@ struct ListItemView<Title: View, ID: Hashable>: View {
     return HistoryShortcutSlot(
       containerID: rowShortcutID,
       controlID: "lab-pin-shortcut-\(previewSlotID ?? "")",
-      itemID: shortcutItemID,
+      itemID: selectionId,
       pinned: shortcutPinned,
       recording: recording,
-      message: appState.pinShortcutMessage(for: shortcutItemID),
-      error: appState.pinShortcutError(for: shortcutItemID)
+      message: appState.pinShortcutMessage(for: selectionId),
+      error: appState.pinShortcutError(for: selectionId)
     )
     .frame(width: HistoryRowMetrics.shortcutWidth, height: historyContentHeight)
     // 居中而不是靠右：槽里靠右会在图钉和 ⌘ 之间空出一大截，
     // 看起来不像同一排的同级按钮。槽宽只留够 ⌘X。
     .overlay(alignment: .center) {
       if !recording,
-         appState.pinShortcutMessage(for: shortcutItemID) == nil,
-         appState.pinShortcutError(for: shortcutItemID) == nil,
+         appState.pinShortcutMessage(for: selectionId) == nil,
+         appState.pinShortcutError(for: selectionId) == nil,
          !shortcuts.isEmpty {
         ForEach(shortcuts) { shortcut in
           let visible = shortcut.isVisible(shortcuts, modifierFlags.flags)
@@ -417,13 +417,8 @@ struct ListItemView<Title: View, ID: Hashable>: View {
     .clipped()
   }
 
-  private var shortcutItemID: UUID {
-    if let selectionId = selectionId as UUID? { return selectionId }
-    return UUID()
-  }
-
   private var shortcutPinned: Bool {
-    previewSlotID != nil && appState.history.all.contains { $0.id == shortcutItemID && $0.isPinned && !$0.isRemoved }
+    previewSlotID != nil && appState.history.all.contains { $0.id == selectionId && $0.isPinned && !$0.isRemoved }
   }
 
   private var pinShown: Bool {
@@ -431,7 +426,7 @@ struct ListItemView<Title: View, ID: Hashable>: View {
   }
 
   private var pinRecording: Bool {
-    appState.pinRecordingItemID == shortcutItemID
+    appState.pinRecordingItemID == selectionId
   }
 
   private var rowPreviewID: String {
@@ -551,11 +546,10 @@ final class RowMiniImageView: NSView {
 /// Fixed-width shortcut lane. The interactive child lives in PinShortcutRecorder.swift.
 private struct RowHoverGate: ViewModifier {
   var enabled: Bool
-  var id: UUID
 
   func body(content: Content) -> some View {
     if enabled {
-      content.hoverSelectionId(id)
+      content.rowHoverTint()
     } else {
       content
     }

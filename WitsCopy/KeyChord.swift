@@ -2,6 +2,23 @@ import AppKit.NSEvent
 import KeyboardShortcuts
 import Sauce
 
+enum ItemShortcutKey {
+  static func actionFlags(for event: NSEvent) -> NSEvent.ModifierFlags {
+    event.modifierFlags
+      .intersection(.deviceIndependentFlagsMask)
+      .subtracting([.capsLock, .numericPad, .function])
+  }
+
+  /// Command on a layout that remaps to QWERTY must use the same key the row bound.
+  static func key(for event: NSEvent) -> Key? {
+    let flags = actionFlags(for: event)
+    if KeyboardLayout.current.commandSwitchesToQWERTY, flags.contains(.command) {
+      return Key(QWERTYKeyCode: Int(event.keyCode))
+    }
+    return Sauce.shared.key(for: Int(event.keyCode))
+  }
+}
+
 enum KeyChord: CaseIterable {
   static var pasteKey: Key { pasteMenuItem?.key ?? Key.v }
   static var pasteKeyModifiers: NSEvent.ModifierFlags { pasteMenuItem?.keyEquivalentModifierMask ?? .command }

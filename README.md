@@ -11,7 +11,7 @@ and update channel.
 
 ## Install
 
-Download `WitsCopy-<version>.dmg` from [Releases](https://github.com/The-Witness-7879/wits-copy/releases/latest),
+Download `WitsCopy-<version>-<build>.dmg` from [Releases](https://github.com/The-Witness-7879/wits-copy/releases/latest),
 open it, and drag Wit's Copy into Applications. Requires macOS 14 or later.
 
 The app is ad-hoc signed and not notarized by Apple. If macOS blocks the first launch, open
@@ -26,6 +26,7 @@ Wit's Copy checks for updates once a day. Turn this off, or check manually, in
 | Action | How |
 |---|---|
 | Open the panel | Menu bar icon, or <kbd>⇧</kbd><kbd>⌥</kbd><kbd>⌘</kbd><kbd>V</kbd> (configurable) |
+| Reopen | Within one minute, resume the previous visible selection. After a minute (including sleep), select the first row in the current results. |
 | Search | Start typing |
 | Select / paste | Click selects; double-click pastes into the app you came from |
 | Copy / paste the selection | <kbd>↩</kbd> copies; <kbd>⌥</kbd><kbd>↩</kbd> pastes |
@@ -37,6 +38,19 @@ Wit's Copy checks for updates once a day. Turn this off, or check manually, in
 | Play / pause audio or video | <kbd>Space</kbd> while previewing media |
 | Settings | <kbd>⌘</kbd><kbd>,</kbd> |
 | Update when notified | **Download Update** appears above Settings after a new version is found; choose **Restart and Update** when ready |
+
+## Local automation
+
+Off by default. In **Settings → Privacy → Allow local automation access**, opt in only if you trust
+**other apps running as the same macOS user**. They can read, add, change and delete named text,
+inspect history metadata (including untagged items), name items, manage pins, and edit or merge tags.
+This is not a per-app grant. The choice persists. Turning it off immediately closes the listener and
+invalidates pending requests, including across a quick off/on cycle. All commands then return `8`.
+
+Use the executable inside the running app: `agent status`, or `agent <command>` with UTF-8 JSON on
+stdin. `add` and `get` are compatible. `list`/`search`, `items` and `tags` return metadata and live
+versions for conditional edits. No bulk deletion, automatic launch, network or pasteboard access.
+[Examples](#本机资料管理接口) · [Commands, safety limits and coverage](docs/LOCAL_AUTOMATION.md).
 
 ## Privacy
 
@@ -101,9 +115,39 @@ Wit's Copy 是常驻 macOS 菜单栏的剪贴板历史工具。复制过的文�
 - **安装**：从 [Releases](https://github.com/The-Witness-7879/wits-copy/releases/latest) 下载 DMG，把应用拖进
   「应用程序」。需要 macOS 14 或更高版本。应用未经 Apple 公证，首次打开如被拦截，到「系统设置 → 隐私与安全性」
   选择「仍要打开」。粘贴到其他应用需要辅助功能权限，更新后系统可能要求重新授权。
+- **再次呼出**：收起不到一分钟，续看上次的条目；满一分钟（含睡眠）后，选中当前结果的第一条。
 - **分类切换**：点击预览右下角的分类胶囊，在窗内上拉列表中选择另一个分类。
 - **更新提醒**：自动检查发现新版本后，「设置」上方会出现「下载更新」；准备完成后可选择「重启并更新」。没有更新时不显示，关闭自动检查的选择继续有效。
 - **全部清除**：每次都需确认；「设置 → 存储」可选择保留带标签的内容，默认开启。
 - **跳转**：复制的网址或本机路径，可通过预览工具栏的链接／文件夹按钮打开；文件会在访达中定位。
 - **隐私**：历史只保存在 `~/Library/Application Support/Wit's Copy/`，应用不会上传。应用会联网检查更新；主动打开网址时由默认浏览器访问，预览本身不抓取网页。
 - **许可**：MIT，见 [LICENSE](./LICENSE)。
+
+### 本机资料管理接口
+
+**默认关闭**，从没有此开关的版本升级也不会自动开启。入口：**设置 → 隐私 → 允许本地自动化访问**。
+这不是单独授权给某个 Agent。开启后，同一 macOS 用户下的其他程序也能读写和单条删除已命名纯文本，
+查看历史元数据（包括未分类、未命名记录），命名条目、调整置顶和管理标签。未命名纯文本可以先命名再读取。
+选择跨重启保留；关闭立即停止监听并撤销待执行请求，包括 `status` 在内的命令均不可用（退出码 `8`）。
+
+使用**正在运行的同一份**应用包内的可执行文件。下例仅为虚构内容，按 `/Applications` 安装示例，其他位置请调整。
+真实材料请由调用程序通过管道传入并接收结果，避免出现在命令行参数、历史、终端回显或日志里。
+
+```sh
+wcapp=/Applications/WitsCopy.app/Contents/MacOS/WitsCopy
+"$wcapp" agent status  # 运行版本、构建号、PID；不查询条目
+printf '%s' '{"tag":"星图","color":"5","symbol":"star.fill"}' | "$wcapp" agent tag-add
+printf '%s' '{"tag":"星图","title":"月港","text":"第一行\n第二行\n"}' | "$wcapp" agent add
+printf '%s' '{"tag":"星图","title":"月港"}' | "$wcapp" agent get
+printf '%s' '{"tag":"星图"}' | "$wcapp" agent list
+printf '%s' '{"tag":"星图","query":"月"}' | "$wcapp" agent search
+printf '%s' '{"scope":"untagged"}' | "$wcapp" agent items
+printf '%s' '{}' | "$wcapp" agent tags
+```
+
+- `add` 不覆盖；`get` 唯一精确匹配时输出原文，不另加换行。`list` / `search` 只列可管理文本的元数据，不搜正文。
+- `update` / `delete` 要求精确键及条目 `version`；`item-update` 只能按 `id` + `version` 整理一条记录的元数据。
+- `tags` 含空标签、数量、颜色、图标和顺序；`tag-add` 独立创建，`tag-update` / `tag-merge` / `tag-delete` 使用目录版本。**删标签不删条目**。
+- 接口通过本机 Unix 域套接字双向核对 UID，不联网、不经系统剪贴板、不启动或激活应用。保存成功后刷新面板。
+
+[调用示例、覆盖矩阵、未开放项及原因、退出码和隔离验证](docs/LOCAL_AUTOMATION.md)

@@ -478,8 +478,9 @@ class AppState: Sendable {
   }
 
   var menuIconText: String {
-    var title = history.unpinnedItems.first?.text.shortened(to: 100)
-      .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    // Authored text is not a recent clipboard capture. Never echo it in the menu bar.
+    guard let row = history.unpinnedItems.first, row.item.application != LabRuntime.snippetSource else { return "" }
+    var title = row.text.shortened(to: 100).trimmingCharacters(in: .whitespacesAndNewlines)
     title.unicodeScalars.removeAll(where: CharacterSet.newlines.contains)
     return title.shortened(to: 20)
   }
@@ -514,9 +515,8 @@ class AppState: Sendable {
     }
   }
 
-  /// Reopening the panel keeps the item the user was looking at instead of jumping to row 1.
-  /// Fall back to the first visible row only when that item is gone or filtered out.
-  func selectOnPanelOpen() {
+  /// Clearing a search keeps the working row when it still belongs to the results.
+  func restoreSearchSelection() {
     if let previous = navigator.leadHistoryItem,
        !previous.isRemoved,
        history.items.contains(where: { $0.id == previous.id }) {
@@ -524,6 +524,41 @@ class AppState: Sendable {
     } else {
       navigator.select(item: history.unpinnedItems.first ?? history.pinnedItems.first)
     }
+  }
+
+  /// Only a hidden → presented transition owns this decision. Regaining key while
+  /// editing or pinned must never replace the user's selection.
+  func landOnPanelOpen(resuming: Bool) {
+    history.settleSearchForOpen()
+    if resuming, let lead = navigator.leadHistoryItem,
+       history.firstVisibleItem(where: { !$0.isRemoved && $0.id == lead.id }) != nil {
+      if navigator.selection.count > 1 {
+        let visible = Set(history.visibleItems.filter { !$0.isRemoved }.map(\.id))
+        if navigator.selection.items.contains(where: { !visible.contains($0.id) }) {
+          navigator.isManualMultiSelect = false
+          navigator.selectWithoutScrolling(item: lead)
+        }
+      }
+      navigator.scrollTarget = lead.isUnpinned ? lead.id : nil
+    } else {
+      navigator.isManualMultiSelect = false
+      selectFirstInScope()
+      // Pins sit outside the scroller. Reveal the first ordinary row even if
+      // a fixed pin is the lead. Replace (do not replay) an old queued scroll.
+      navigator.scrollTarget = history.firstVisibleItem { !$0.isRemoved && $0.isUnpinned }?.id
+    }
+  }
+
+  /// A category change already resets its viewport; don't schedule another scroll.
+  func selectFirstInScope() {
+    let pinned = history.pinnedItems.filter(\.isVisible)
+    let unpinned = history.unpinnedItems.filter(\.isVisible)
+    let lead = PanelOpenSelection.lead(
+      pinsAtTop: Defaults[.pinTo] == .top,
+      pinned: pinned,
+      unpinned: unpinned
+    )
+    navigator.selectWithoutScrolling(item: lead)
   }
 
   @MainActor
@@ -1007,7 +1042,7 @@ class AppState: Sendable {
   func runFooterItem(_ item: FooterItem) {
     if item.confirmation != nil, item.suppressConfirmation?.wrappedValue != true {
       if !panelPresented {
-        appDelegate?.panel?.open(height: preview.currentHeight)
+        appDelegate?.panel?.open()
       }
       presentFooterConfirmation(item)
     } else {

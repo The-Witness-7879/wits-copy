@@ -1,4 +1,3 @@
-import Defaults
 import KeyboardShortcuts
 import SwiftUI
 
@@ -44,15 +43,6 @@ enum ShortcutHelp {
   }
 }
 
-private struct KeyboardShortcutHelpModifier: ViewModifier {
-  let name: KeyboardShortcuts.Name
-  let fallbackKey: String
-
-  func body(content: Content) -> some View {
-    let fallback = NSLocalizedString(fallbackKey, comment: "")
-    return content.iconHelp(ShortcutHelp.appended(name, to: fallback))
-  }
-}
 
 /// One icon size, hit target, and hover treatment for buttons and native menus.
 struct LabToolbarChrome: ViewModifier {
@@ -97,119 +87,6 @@ struct LabToolbarChrome: ViewModifier {
   }
 }
 
-struct ToolbarButton<Label: View>: View {
-  var compact = false
-  let action: @MainActor () -> Void
-  let label: () -> Label
-
-  var body: some View {
-    Button(action: action) {
-      label()
-    }
-    .buttonStyle(.plain)
-    .modifier(LabToolbarChrome(compact: compact))
-  }
-
-  func shortcutKeyHelp(
-    name: KeyboardShortcuts.Name,
-    fallbackKey: String
-  ) -> some View {
-    self.modifier(KeyboardShortcutHelpModifier(name: name, fallbackKey: fallbackKey))
-  }
-
-}
-
-struct ToolbarView: View {
-  @State private var appState = AppState.shared
-
-  @Namespace var unionNamespace
-
-  private var shouldUnpin: Bool {
-    return appState.navigator.selection.items.allSatisfy { $0.isPinned }
-  }
-
-  private var pinActionDisabled: Bool {
-    return appState.navigator.selection.items.contains { $0.isPinned }
-      && appState.navigator.selection.items.contains { !$0.isPinned }
-  }
-
-  private var selectedImageItem: HistoryItemDecorator? {
-    guard appState.navigator.selection.count == 1,
-          let item = appState.navigator.selection.first,
-          item.hasImage else {
-      return nil
-    }
-
-    return item
-  }
-
-  private var selectedImageText: String? {
-    guard let item = selectedImageItem else {
-      return nil
-    }
-
-    let text = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
-    return text.isEmpty ? nil : item.title
-  }
-
-  var body: some View {
-    HStack {
-      if !appState.navigator.selection.isEmpty {
-        Spacer()
-
-        if selectedImageItem != nil {
-          ToolbarButton {
-            guard let selectedImageText else { return }
-            Clipboard.shared.copyInWitsCopy(selectedImageText)
-          } label: {
-            Image(systemName: "text.viewfinder")
-          }
-          .iconHelp(NSLocalizedString("CopyExtractedText", tableName: "PreviewItemView", comment: ""))
-          .disabled(selectedImageText == nil)
-        }
-
-        ToolbarButton {
-          withAnimation {
-            appState.togglePin()
-          }
-        } label: {
-          if (appState.navigator.selection.items.allSatisfy { $0.isPinned }) {
-            Image(systemName: "pin.slash")
-          } else {
-            Image(systemName: "pin")
-          }
-        }
-        .shortcutKeyHelp(
-          name: .pin,
-          fallbackKey: shouldUnpin ? "selection_unpin_help" : "selection_pin_help"
-        )
-        .accessibilityLabel(Text(shouldUnpin ? "selection_unpin" : "item_pin"))
-        .disabled(pinActionDisabled)
-
-        ToolbarButton {
-          appState.deleteSelection()
-        } label: {
-          Image(systemName: "trash")
-        }
-        .shortcutKeyHelp(
-          name: .delete,
-          fallbackKey: "selection_delete_help"
-        )
-        .accessibilityLabel(Text("row_delete"))
-      }
-
-      if appState.navigator.pasteStackSelected {
-        ToolbarButton {
-          appState.removePasteStack()
-        } label: {
-          Image(systemName: "stop")
-        }
-        .iconHelp(key: "paste_stack_stop")
-        .accessibilityLabel(Text("paste_stack_stop"))
-      }
-    }
-  }
-}
 
 /// Fires on mouseDown and accepts the click even when a text field is first responder.
 final class ImmediateActionButton: NSButton {

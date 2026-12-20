@@ -1170,7 +1170,7 @@ final class PanelFloorTests: XCTestCase {
     Defaults[.windowSize] = NSSize(width: 620, height: 800)
     defer { Defaults[.windowSize] = saved }
     let popup = Popup()
-    let height = popup.preferredHeight(for: 40)
+    let height = popup.minimumHeight
     let screen = NSScreen.main?.visibleFrame.height ?? 900
     let floor = min(Popup.visualMinimumHeight, max(280, screen - 48))
     XCTAssertGreaterThanOrEqual(height, floor)
@@ -1213,9 +1213,15 @@ final class PanelSplitTests: XCTestCase {
   }
 
   func testContentHeightDoesNotChangePreferredFrame() {
+    let saved = Defaults[.windowSize]
+    defer { Defaults[.windowSize] = saved }
     Defaults[.windowSize] = NSSize(width: 320, height: 640)
     let popup = Popup()
-    XCTAssertEqual(popup.preferredHeight(for: 40), popup.preferredHeight(for: 900))
+    // Header and fixed history blocks still determine the live-resize floor,
+    // but neither may rewrite the user's saved height when the list changes.
+    popup.extraTopHeight = 900
+    XCTAssertGreaterThan(popup.minimumHeight, 900)
+    XCTAssertEqual(SlideoutController().savedSplit().height, 640)
   }
 
   func testSavedHeight500DoesNotJumpTo640() {
@@ -1260,12 +1266,15 @@ final class PanelSplitTests: XCTestCase {
     XCTAssertEqual(shown.height, 500)
     XCTAssertEqual(shown, split.fitted(availableWidth: 1600, availableHeight: 1000))
 
-    let popup = Popup()
-    let empty = popup.preferredHeight(for: 0)
-    let filtered = popup.preferredHeight(for: 4000)
-    XCTAssertEqual(empty, filtered)
-    XCTAssertLessThan(empty, 640)
-    XCTAssertLessThanOrEqual(empty, 500)
+    let history = History.shared
+    let originalFilter = history.tagFilter
+    defer { history.tagFilter = originalFilter }
+    let controller = SlideoutController()
+    let beforeFilter = controller.savedSplit()
+    history.tagFilter = "no matching synthetic category"
+    XCTAssertTrue(history.items.isEmpty)
+    XCTAssertEqual(controller.savedSplit(), beforeFilter)
+    XCTAssertEqual(beforeFilter.height, 500)
   }
 
   func testExpandingAtRightEdgeStaysOnScreen() {
@@ -1570,16 +1579,216 @@ final class WorkspacePolicyTests: XCTestCase {
     super.tearDown()
   }
 
-  func testPanelOpenRestoresThePreviousSelection() {
+  func testColdOpenSupersedesQueuedScrollAndQuickHotkeyReturnsToPreviousRow() throws {
+    let state = AppState.shared
+    let panel = try isolatedReopenPanel()
+    XCTAssertTrue(LabRuntime.isIsolated && Storage.shared.isInMemory)
+    defer { panel.close(); state.popup.deliverRegisteredHotKeyUp() }
+    let old = history.add(historyItem("old target"))
+    let first = history.add(historyItem("fresh first row"))
+    state.navigator.select(item: old) // window closed before the scroll task ran
+    state.popup.deliverRegisteredHotKeyDown()
+    XCTAssertTrue(panel.isPresented)
+    XCTAssertFalse(panel.isVisible)
+    XCTAssertEqual(state.navigator.leadHistoryItem?.id, first.id)
+    XCTAssertNotEqual(state.navigator.scrollTarget, old.id, "stale scroll survives first-row selection")
+    state.popup.deliverRegisteredHotKeyUp()
+    state.navigator.select(item: old)
+    panel.close()
+    state.popup.deliverRegisteredHotKeyDown()
+    XCTAssertEqual(state.navigator.leadHistoryItem?.id, old.id, "quick return lost the working row")
+  }
+
+  /// Install a fresh, never ordered window in the test delegate; both real entry
+  /// callbacks below still go through the same panel as they do in the app.
+  private func isolatedReopenPanel() throws -> FloatingPanel<ContentView> {
+    guard LabRuntime.isUnitTestProcess, Storage.shared.isInMemory else { throw XCTSkip("requires isolation") }
+    let delegate = try XCTUnwrap(AppState.shared.appDelegate)
+    let original = delegate.panel
+    let originalContent = original?.contentView
+    original?.contentView = nil // only one mounted consumer may acknowledge a scroll request
+    let panel = FloatingPanel(contentRect: NSRect(x: -24000, y: -24000, width: 480, height: 500),
+                              onClose: {}, view: { ContentView() })
+    delegate.panel = panel
+    addTeardownBlock { @MainActor in
+      panel.close()
+      delegate.panel = original
+      original?.contentView = originalContent
+    }
+    return panel
+  }
+
+  func testAgentRefreshesMountedPanelWithoutMovingSelection() async throws {
+    let panel = try isolatedReopenPanel()
+    let tags = Defaults[.workspaceTagDirectory]
+    defer { panel.close(); Defaults[.workspaceTagDirectory] = tags }
+    let old = try XCTUnwrap(history.createTextItem(title: "First", text: "before", tag: "Lab"))
+    panel.open()
+    let root = try XCTUnwrap(panel.contentView)
+    func hasRow(_ view: NSView, _ id: UUID) -> Bool {
+      if let plate = view as? RowHighlightPlateView,
+         plate.accessibilityIdentifier() == "lab-row-highlight-\(id.uuidString)" { return true }
+      return view.subviews.contains { hasRow($0, id) }
+    }
+    func expectRow(_ id: UUID) async throws {
+      for _ in 0..<60 {
+        root.layoutSubtreeIfNeeded()
+        if hasRow(root, id) { return }
+        try await Task.sleep(for: .milliseconds(25))
+      }
+      XCTFail("Row not mounted in the hidden test panel")
+    }
+    try await expectRow(old.id)
+    AppState.shared.navigator.select(item: old)
+    let input = try JSONEncoder().encode(["tag": "Lab", "title": "Second", "text": "after"])
+    _ = try TextAgent.perform(.add, input: input)
+    let new = try XCTUnwrap(history.items.first { $0.item.title == "Second" })
+    try await expectRow(new.id)
+    XCTAssertEqual(AppState.shared.navigator.leadHistoryItem?.id, old.id)
+    XCTAssertFalse(panel.isVisible)
+    XCTAssertFalse(panel.isKeyWindow)
+  }
+
+  func testReopenClockBoundaryFilteredDataAndEmptyResults() throws {
+    let state = AppState.shared
+    let panel = try isolatedReopenPanel()
+    let delegate = try XCTUnwrap(state.appDelegate)
+    let status = try XCTUnwrap(delegate.value(forKey: "statusItem") as? NSStatusItem)
+    let button = try XCTUnwrap(status.button)
+    func clickStatus() throws {
+      XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(button.action), to: button.target, from: button))
+    }
+    var instant = ContinuousClock.now
+    panel.reopenNow = { instant }
+    let old = history.add(historyItem("match old"))
+    let second = history.add(historyItem("match second"))
+    for row in [old, second] { XCTAssertTrue(history.assignTag(row, named: "scope")) }
+    history.tagFilter = "scope"
+    history.typeFilter = .text
+    history.searchQuery = "match"
+    try clickStatus() // cold, also flush a query still waiting for the throttle
+    XCTAssertEqual(state.navigator.leadHistoryItem?.id, second.id)
+    state.navigator.select(item: old)
+    try clickStatus()
+    instant += .milliseconds(59_999)
+    XCTAssertTrue(delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false))
+    XCTAssertEqual(state.navigator.leadHistoryItem?.id, old.id)
+    XCTAssertEqual(state.navigator.scrollTarget, old.id)
+    state.titleEditorItem = old
+    instant += .seconds(3600) // staying open is not time hidden
+    panel.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: panel))
+    XCTAssertEqual(state.titleEditorItem?.id, old.id)
+    XCTAssertEqual(state.navigator.leadHistoryItem?.id, old.id)
+    panel.close()
+    XCTAssertNil(state.titleEditorItem)
+    let new = history.add(historyItem("match newest"))
+    XCTAssertTrue(history.assignTag(new, named: "scope"))
+    _ = history.add(historyItem("match nonmember"))
+    instant += .seconds(60)
+    // Duplicate closes cannot move the start of the interval forward.
+    panel.close()
+    let ids = history.all.map(\.id)
+    let records = history.all.map { $0.item.lastCopiedAt }
+    var copies = 0
+    Clipboard.shared.copyProbe = { _, _ in copies += 1 }
+    try clickStatus()
+    XCTAssertEqual(state.navigator.leadHistoryItem?.id, new.id)
+    XCTAssertEqual(state.navigator.scrollTarget, new.id)
+    XCTAssertEqual(history.tagFilter, "scope")
+    XCTAssertEqual(history.typeFilter, .text)
+    XCTAssertEqual(history.searchQuery, "match")
+    XCTAssertEqual(history.all.map(\.id), ids)
+    XCTAssertEqual(history.all.map { $0.item.lastCopiedAt }, records)
+    XCTAssertEqual(copies, 0)
+    // Missing working row falls back even inside the quick-return window.
+    state.navigator.select(item: old)
+    panel.close()
+    history.delete(old)
+    try clickStatus()
+    XCTAssertEqual(state.navigator.leadHistoryItem?.id, new.id)
+    panel.close()
+    history.searchQuery = "absent123"
+    instant += .seconds(8 * 3600) // no timer ticks, as when asleep
+    try clickStatus()
+    XCTAssertTrue(history.items.isEmpty)
+    XCTAssertNil(state.navigator.leadHistoryItem)
+    XCTAssertNil(state.navigator.scrollTarget)
+    XCTAssertFalse(panel.isVisible)
+  }
+
+  func testDeepScrollQuickResumeAndLongReturnRevealHighlightedRows() async throws {
+    let state = AppState.shared
+    let panel = try isolatedReopenPanel()
+    var instant = ContinuousClock.now
+    panel.reopenNow = { instant }
+    for n in 0..<40 { _ = history.add(historyItem("viewport synthetic \(n)")) }
+    let top = try XCTUnwrap(history.unpinnedItems.first)
+    let deep = try XCTUnwrap(history.unpinnedItems.last)
+    let root = try XCTUnwrap(panel.contentView)
+    func plate(_ view: NSView, _ id: String) -> RowHighlightPlateView? {
+      if let plate = view as? RowHighlightPlateView, plate.accessibilityIdentifier() == id { return plate }
+      for child in view.subviews { if let found = plate(child, id) { return found } }
+      return nil
+    }
+    // Read the actual selected NSView's rectangle relative to its clip view;
+    // a correct selection UUID or a merely instantiated lazy row is not a pass.
+    func expectVisible(_ row: HistoryItemDecorator, deepPosition: Bool, line: UInt = #line) async {
+      var detail = "row not mounted"
+      for _ in 0..<60 {
+        try? await Task.sleep(for: .milliseconds(25))
+        root.layoutSubtreeIfNeeded()
+        if let p = plate(root, "lab-row-highlight-\(row.id.uuidString)"), let scroller = p.enclosingScrollView {
+          let clip = scroller.contentView
+          let frame = p.convert(p.bounds, to: clip)
+          detail = "selected=\(p.selected) row=\(frame) viewport=\(clip.bounds)"
+          if p.selected, frame.height > 0, frame.width > 0,
+             clip.bounds.insetBy(dx: -1, dy: -1).contains(frame),
+             deepPosition ? clip.bounds.minY > clip.bounds.height : abs(clip.bounds.minY) <= WorkspaceInsets.columnTop + 1 { return }
+        }
+      }
+      XCTFail("target not visible: \(detail); lead=\(state.navigator.leadHistoryItem?.title ?? "nil"); queued=\(String(describing: state.navigator.scrollTarget))", line: line)
+    }
+    panel.open()
+    await expectVisible(top, deepPosition: false)
+    state.navigator.select(item: deep)
+    await expectVisible(deep, deepPosition: true)
+    panel.close()
+    try await Task.sleep(for: .milliseconds(80)) // unmount the actual workspace
+    instant += .seconds(1)
+    panel.open()
+    await expectVisible(deep, deepPosition: true)
+    panel.close()
+    instant += .seconds(3600)
+    // Same turn: old scroll view can still exist. ID did not change, offset did.
+    state.navigator.scrollTarget = deep.id
+    panel.open()
+    await expectVisible(top, deepPosition: false)
+    XCTAssertFalse(panel.isVisible)
+    XCTAssertFalse(panel.isKeyWindow)
+  }
+
+  func testClearingSearchRestoresThePreviousSelection() {
     _ = history.add(historyItem("first"))
     let second = history.add(historyItem("second"))
     AppState.shared.navigator.select(item: second)
 
-    AppState.shared.selectOnPanelOpen()
+    AppState.shared.restoreSearchSelection()
     XCTAssertEqual(AppState.shared.navigator.leadHistoryItem?.id, second.id)
   }
 
-  func testPanelOpenFallsBackWhenThePreviousItemWasCleared() {
+  func testPanelOpenSelectsTheFirstVisibleRow() {
+    let older = history.add(historyItem("older"))
+    _ = history.add(historyItem("newer"))
+    AppState.shared.navigator.select(item: older)
+
+    AppState.shared.landOnPanelOpen(resuming: false)
+
+    let first = history.unpinnedItems.first
+    XCTAssertEqual(AppState.shared.navigator.leadHistoryItem?.id, first?.id)
+    XCTAssertNotEqual(AppState.shared.navigator.leadHistoryItem?.id, older.id)
+  }
+
+  func testClearingSearchFallsBackWhenThePreviousItemWasCleared() {
     let keep = history.add(historyItem("keep"))
     keep.item.pin = "k"
     let removed = history.add(historyItem("removed"))
@@ -1588,7 +1797,7 @@ final class WorkspacePolicyTests: XCTestCase {
     history.clear()
     XCTAssertFalse(history.items.contains { $0.id == removed.id })
 
-    AppState.shared.selectOnPanelOpen()
+    AppState.shared.restoreSearchSelection()
     XCTAssertEqual(AppState.shared.navigator.leadHistoryItem?.id, keep.id)
   }
 
@@ -1597,7 +1806,6 @@ final class WorkspacePolicyTests: XCTestCase {
     XCTAssertEqual(WorkspacePointer.bodyAction(clickCount: 1), .select)
     XCTAssertEqual(WorkspacePointer.bodyAction(clickCount: 2), .commit)
     XCTAssertEqual(WorkspacePointer.bodyAction(clickCount: 3), .commit)
-    XCTAssertNil(WorkspacePointer.hoverAction())
 
     let item = history.add(historyItem("alpha"))
     let other = history.add(historyItem("beta"))
@@ -1664,6 +1872,20 @@ final class WorkspacePolicyTests: XCTestCase {
     XCTAssertEqual(AppState.shared.workspaceSection, .all)
     XCTAssertNil(history.tagFilter)
     XCTAssertEqual(Set(history.items.map(\.item.title)), ["kept-body", "other-body"])
+  }
+
+  func testLeavingATagSelectsTheFirstRowOfAll() {
+    let mailbox = history.add(historyItem("mailbox"))
+    XCTAssertTrue(history.assignTag(mailbox, named: "邮箱"))
+    let newer = history.add(historyItem("newer-loose"))
+    WorkspaceRailPolicy.selectTag("邮箱", in: AppState.shared)
+    XCTAssertEqual(AppState.shared.navigator.leadHistoryItem?.id, mailbox.id)
+
+    WorkspaceRailPolicy.selectAll(AppState.shared)
+
+    XCTAssertEqual(AppState.shared.navigator.leadHistoryItem?.id, newer.id)
+    XCTAssertNotEqual(AppState.shared.navigator.leadHistoryItem?.id, mailbox.id)
+    XCTAssertNil(AppState.shared.navigator.scrollTarget)
   }
 
   func testRepeatedAllPinsTagTransitionsKeepExpectedVisibleIdentities() {
@@ -3113,7 +3335,7 @@ final class PreviewViewportLayoutTests: XCTestCase {
         value: Data("alpha beta gamma delta.\nsecond line of the copied note stays readable.".utf8)
       )
     ])
-    blankItem.title = "slot-blank"
+    blankItem.setCustomTitle("slot-blank") // a custom title leaves room for a distinct body excerpt
     Storage.shared.context.insert(blankItem)
     let blank = history.add(blankItem)
 

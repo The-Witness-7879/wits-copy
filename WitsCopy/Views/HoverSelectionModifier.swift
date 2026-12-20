@@ -8,14 +8,12 @@ private struct HoverSelectionModifier: ViewModifier {
       .background(hovered ? Color.primary.opacity(0.05) : Color.clear)
       .onHover { inside in
         hovered = inside
-        _ = WorkspacePointer.hoverAction()
       }
   }
 }
 
 extension View {
-  func hoverSelectionId(_ id: UUID) -> some View {
-    _ = id
-    return modifier(HoverSelectionModifier())
+  func rowHoverTint() -> some View {
+    modifier(HoverSelectionModifier())
   }
 }

@@ -21,11 +21,12 @@ struct HistoryListView: View {
     return !pinnedItems.isEmpty
   }
 
-  /// 切换栏目、分类或类型时，可见条目集合是整套换掉的。
-  /// 给滚动视图一个随这三者变化的身份，旧的滚动偏移和懒加载布局随之丢弃，
-  /// 避免从长列表直接切到短分类时，行被排到可视区之外（看上去就是「条目全不见了」）。
-  private var listIdentity: String {
-    "\(appState.workspaceSection.rawValue)|\(appState.history.tagFilter ?? "")|\(String(describing: appState.history.typeFilter))"
+  @State private var filterEpoch = 0
+
+  /// 从长列表切进短分类时丢掉旧滚动位置，否则行会排在可视区外面。
+  /// 回到「全部」不再换身份：短列表本来就在顶部，拆掉滚动视图再重建每一行就是那一下卡顿。
+  private func noteFilterChange(enteringFilter: Bool) {
+    if enteringFilter { filterEpoch += 1 }
   }
 
   private var pasteStackVisible: Bool {
@@ -117,29 +118,12 @@ struct HistoryListView: View {
           }
           .onChange(of: scenePhase) {
             if scenePhase == .active {
-              appState.navigator.isKeyboardNavigating = true
-              appState.selectOnPanelOpen()
               appState.preview.enableAutoOpen()
               appState.preview.resetAutoOpenSuppression()
               appState.preview.startAutoOpen()
             } else {
               modifierFlags.flags = []
-              appState.navigator.isKeyboardNavigating = true
               appState.preview.cancelAutoOpen()
-            }
-          }
-          // Calculate the total height inside a scroll view.
-          .background {
-            GeometryReader { geo in
-              Color.clear
-                .task(id: appState.popup.needsResize) {
-                  try? await Task.sleep(for: .milliseconds(10))
-                  guard !Task.isCancelled else { return }
-
-                  if appState.popup.needsResize {
-                    appState.popup.resize(height: geo.size.height)
-                  }
-                }
             }
           }
         }
@@ -148,7 +132,16 @@ struct HistoryListView: View {
         .contentMargins(.bottom, scrollBottomPadding, for: .scrollIndicators)
       }
       .accessibilityIdentifier("history-scroll-view")
-      .id(listIdentity)
+      .id(filterEpoch)
+      .onChange(of: appState.history.tagFilter) { _, new in
+        noteFilterChange(enteringFilter: new != nil)
+      }
+      .onChange(of: appState.history.typeFilter) { _, new in
+        noteFilterChange(enteringFilter: new != nil)
+      }
+      .onChange(of: appState.workspaceSection) { _, new in
+        noteFilterChange(enteringFilter: new != .all)
+      }
       .padding(.leading, WorkspaceInsets.listOuter)
       .padding(.trailing, -WorkspaceInsets.scrollerFlushOffset)
 

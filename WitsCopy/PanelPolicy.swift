@@ -115,10 +115,37 @@ enum PanelBrowsingKeys {
 }
 
 
-/// Session-tap gate for a non-key browsing Esc. Does not create a tap, prompt,
-/// or record keys. A key window is left to the local monitor so the same Esc
-/// is not applied twice. Missing trust stays blocked instead of intercepting.
+/// A brief dismissal is a continuation; cold opens and a minute away start at the top.
+/// ContinuousClock measures hidden time across sleep, independent of wall-clock corrections.
+enum PanelOpenSelection {
+  static let resumeWindow: Duration = .seconds(60)
+
+  static func resumes(hiddenAt: ContinuousClock.Instant?, now: ContinuousClock.Instant) -> Bool {
+    guard let hiddenAt else { return false }
+    return hiddenAt.duration(to: now) < resumeWindow
+  }
+
+  static func lead<Item>(pinsAtTop: Bool, pinned: [Item], unpinned: [Item]) -> Item? {
+    if pinsAtTop, let pin = pinned.first { return pin }
+    return unpinned.first ?? pinned.first
+  }
+}
+
+/// A visible panel owns item shortcuts unless it is pinned and the user has
+/// moved to another app. A non-key unpinned panel still owns them: that is the
+/// state where the window never became key and row shortcuts otherwise do nothing.
+enum PanelItemShortcutGate {
+  static func ownsKeyboard(presented: Bool, visible: Bool, isKey: Bool, windowPinned: Bool) -> Bool {
+    guard presented, visible else { return false }
+    if isKey { return true }
+    return !windowPinned
+  }
+}
+
 enum PanelEscapeTap {
+  /// Session-tap gate for a non-key browsing Esc. Does not create a tap, prompt,
+  /// or record keys. A key window is left to the local monitor so the same Esc
+  /// is not applied twice. Missing trust stays blocked instead of intercepting.
   enum Gate: Equatable {
     case install
     case blockedUntrusted

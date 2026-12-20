@@ -4,8 +4,6 @@ import SwiftUI
 struct FooterView: View {
   @Bindable var footer: Footer
 
-  @Environment(AppState.self) private var appState
-
   var body: some View {
     ZStack {
       ForEach(footer.items) { item in
@@ -17,9 +15,6 @@ struct FooterView: View {
       }
     }
     .frame(width: 0, height: 0)
-    .onAppear {
-      appState.popup.footerHeight = 0
-    }
     .accessibilityIdentifier("lab-confirmation-host")
   }
 }

@@ -66,9 +66,9 @@ struct KeyHandlingView<Content: View>: View {
         }
 
         if let item = appState.history.pressedShortcutItem {
-          appState.navigator.select(item: item)
-          Task {
-            try? await Task.sleep(for: .milliseconds(50))
+          if let event = NSApp.currentEvent {
+            _ = PanelPinRoute.consume(event)
+          } else {
             appState.history.select(item, flags: .currentModifierFlags)
           }
           return .handled
@@ -238,20 +238,43 @@ enum PanelKeyPolicy {
 }
 
 enum PanelPinRoute {
+  struct Match {
+    var item: HistoryItemDecorator
+    var flags: NSEvent.ModifierFlags
+  }
+
+  @MainActor
+  static func match(_ event: NSEvent) -> Match? {
+    guard event.type == .keyDown else { return nil }
+    guard AppState.shared.titleEditorItem == nil,
+          AppState.shared.tagEditorItem == nil,
+          AppState.shared.pinRecordingItemID == nil,
+          !AppState.shared.directoryFormPresented else { return nil }
+    let responder = NSApp.keyWindow?.firstResponder
+    if PanelKeyPolicy.defersToLocalEditor(responder), PanelKeyPolicy.isNativeTextEdit(event) {
+      return nil
+    }
+    let flags = ItemShortcutKey.actionFlags(for: event)
+    guard HistoryItemAction(flags) != .unknown else { return nil }
+    let key = ItemShortcutKey.key(for: event)
+    guard let item = History.shared.items.first(where: { decorator in
+      !decorator.isRemoved && decorator.shortcuts.contains(where: { $0.key == key })
+    }) else { return nil }
+    return Match(item: item, flags: flags)
+  }
+
+  @MainActor
+  static func perform(_ match: Match) {
+    AppState.shared.navigator.select(item: match.item)
+    AppState.shared.history.select(match.item, flags: match.flags)
+  }
+
   @MainActor
   static func consume(_ event: NSEvent) -> Bool {
     guard event.type == .keyDown, AppState.shared.titleEditorItem == nil else { return false }
     if PopupChord.matches(event) { return true }
-    let flags = event.modifierFlags
-      .intersection(.deviceIndependentFlagsMask)
-      .subtracting([.capsLock, .numericPad, .function])
-    guard HistoryItemAction(flags) != .unknown else { return false }
-    let key = Sauce.shared.key(for: Int(event.keyCode))
-    guard let item = History.shared.items.first(where: { decorator in
-      !decorator.isRemoved && decorator.shortcuts.contains(where: { $0.key == key })
-    }) else { return false }
-    AppState.shared.navigator.select(item: item)
-    AppState.shared.history.select(item, flags: flags)
+    guard let match = match(event) else { return false }
+    perform(match)
     return true
   }
 }

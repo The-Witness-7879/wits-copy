@@ -26,7 +26,7 @@ struct PopupPlacementContext: Equatable, Sendable {
     if screens.indices.contains(activeScreenIndex) {
       return activeScreenIndex
     }
-    return screens.isEmpty ? 0 : 0
+    return 0
   }
 
   func screenIndex(containing point: CGPoint) -> Int? {

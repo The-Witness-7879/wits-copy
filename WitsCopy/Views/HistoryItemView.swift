@@ -70,7 +70,7 @@ struct HistoryItemView: View {
           subtitle: item.rowCaption,
           pathTooltip: label.tooltip,
           previewSlotID: item.id.uuidString,
-          bodyExcerpt: item.hasImage ? nil : item.rowExcerpt,
+          bodyExcerpt: item.showsDistinctBody ? item.rowExcerpt : nil,
           categoryTag: item.item.tags.first,
           isPinned: item.isPinned,
           isRowHovered: hovered,

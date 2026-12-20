@@ -102,11 +102,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
       ContentView()
     }
 
+    if !LabRuntime.isIsolated { TextAgent.startIfAllowed() }
+
     if LabRuntime.isSmoke {
       Task { @MainActor in
         try? await History.shared.load()
         guard !self.panel.isPresented else { return }
-        self.panel.open(height: split.height, at: .center)
+        self.panel.open(at: .center)
         let frame = self.panel.frame
         fputs(
           "WitsCopy smoke frame \(Int(frame.width))x\(Int(frame.height)) preview=\(AppState.shared.preview.state)\n",
@@ -148,7 +150,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
           fputs("WitsCopy reopen before=\(AppState.shared.navigator.leadHistoryItem?.title ?? "nil")\n", stdout)
           self.panel.close()
           try? await Task.sleep(for: .milliseconds(300))
-          self.panel.open(height: split.height, at: .center)
+          self.panel.open(at: .center)
           try? await Task.sleep(for: .milliseconds(500))
           fputs("WitsCopy reopen after=\(AppState.shared.navigator.leadHistoryItem?.title ?? "nil")\n", stdout)
         } else {
@@ -177,11 +179,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-    panel.toggle(height: AppState.shared.popup.height)
+    panel.toggle()
     return true
   }
 
   func applicationWillTerminate(_ notification: Notification) {
+    TextAgent.stop()
     if LabRuntime.isSmoke { LabSmokeCanvas.cleanup() }
     if Defaults[.clearOnQuit] {
       AppState.shared.history.clear()
@@ -231,7 +234,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
   @objc
   private func performStatusItemClick() {
-    panel.toggle(height: AppState.shared.popup.height, at: .statusItem)
+    panel.toggle(at: .statusItem)
   }
 
   private func synchronizeMenuIconText() {

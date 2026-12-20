@@ -20,8 +20,6 @@ enum WorkspacePointer {
     return clickCount >= 2 ? .commit : .select
   }
 
-  /// Hover may change appearance. It must not select, preview, or copy.
-  static func hoverAction() -> WorkspacePointerAction? { nil }
 }
 
 

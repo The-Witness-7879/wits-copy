@@ -1,17 +1,19 @@
 # Wit's Copy · 开发说明
 
-当前版本 **0.2.4**。基于 Maccy 2.7.1 改造。
+当前版本 **0.3.0**（构建 `2026122003`）。基于 Maccy 2.7.1 改造。
 
 ## 版本
 
-当前主要由维护者本人使用。后续积累足够的改动、集中验证后再统一发布，不为每一项零碎修改立即发版。本轮侧栏更新入口仍合入 0.2.4，只递增构建号，确保已经安装的 0.2.4 也能获取补充更新。
+0.3.0 汇总 0.2.4 之后的面板调整与本机资料管理功能。自动化访问默认关闭，权限边界、命令和隔离验证见[本机资料管理](../docs/LOCAL_AUTOMATION.md)。
 
 - 版本号 `MAJOR.MINOR.PATCH` 写在工程的 `MARKETING_VERSION`，Git 标签带 `v` 前缀，如 `v0.1.0`。
 - 1.0 之前：新增功能、改界面或改数据行为升 MINOR（0.1.0 → 0.2.0）；只修缺陷升 PATCH（0.1.0 → 0.1.1）。
 - 构建号 `CURRENT_PROJECT_VERSION` 用 `YYYYMMDDNN`，只增不减。Sparkle 按构建号判断新旧，
   本机自装的包也必须比正在用的包大。
-- 发布：改版本号和构建号 → `./scripts/test.sh` → 提交并打标签 → `./scripts/release.sh` →
-  把 `lab/releases/<版本>-<构建号>/updates/` 下的 DMG、`appcast.xml`、`SHA256SUMS` 上传到 GitHub Release。
+- 发布：改版本号和构建号 → `./scripts/test.sh` → 提交并核对待发布历史及干净工作区 → `./scripts/release.sh` →
+  核对产物、签名和发布说明后，再给相同源码打标签并发布。只上传 `lab/releases/<版本>-<构建号>/updates/`
+  下的 DMG、`appcast.xml`、`SHA256SUMS`；日志、符号文件、本地状态和备份不得上传。
+- 正式版本地验收复用 `release.sh` 生成的签名应用，不再运行会重新构建和签名的 `deploy.sh`。
 
 ## 身份与数据
 
